@@ -1,0 +1,508 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>My Profile - Modern eLibrary</title>
+    <link rel="stylesheet" href="styles.css">
+    <link href="https://fonts.googleapis.com/css2?family=Poppins:wght@300;400;500;600;700&display=swap" rel="stylesheet">
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+</head>
+<body>
+    <header class="header">
+        <nav class="navbar">
+            <div class="nav-brand">
+                <i class="fas fa-book"></i>
+                <span>eLibrary</span>
+            </div>
+            <div class="nav-search">
+                <input type="text" placeholder="Search books..." class="search-input" id="searchInput">
+                <button class="search-btn" id="searchBtn"><i class="fas fa-search"></i></button>
+            </div>
+            <ul class="nav-menu">
+                <li><a href="index.html">Home</a></li>
+                <li><a href="#about">About</a></li>
+            </ul>
+            <div class="nav-auth">
+                <button class="nav-icon" id="favoritesBtn" title="Favorites">
+                    <i class="fas fa-heart"></i>
+                </button>
+                <button class="btn-account active" id="accountBtn" title="Account">
+                    Account <i class="fas fa-user"></i>
+                </button>
+            </div>
+            <div class="nav-toggle">
+                <span></span>
+                <span></span>
+                <span></span>
+            </div>
+        </nav>
+    </header>
+
+    <main>
+        <div class="profile-container">
+            <div class="profile-header">
+                <h1>My Profile</h1>
+                <button id="logoutBtn" class="logout-btn">Logout</button>
+            </div>
+
+            <div class="profile-content">
+                <div class="profile-info">
+                    <div class="info-card">
+                        <h2>Account Information</h2>
+                        <div class="info-item">
+                            <label>Username:</label>
+                            <span id="username"></span>
+                        </div>
+                        <div class="info-item">
+                            <label>Email:</label>
+                            <span id="email"></span>
+                        </div>
+                        <div class="info-item">
+                            <label>Member Since:</label>
+                            <span id="memberSince"></span>
+                        </div>
+                        <div class="info-item">
+                            <label>Favorite Books:</label>
+                            <span id="favoriteCount">0</span>
+                        </div>
+                    </div>
+                </div>
+
+                <div class="favorites-section">
+                    <h2>My Favorite Books</h2>
+                    <div class="books-grid" id="favoritesGrid">
+                        <div class="loading">Loading favorites...</div>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </main>
+
+    <script>
+        // Check if user is logged in
+        const token = localStorage.getItem('token');
+        const user = JSON.parse(localStorage.getItem('user') || 'null');
+
+        if (!token || !user) {
+            window.location.href = 'login.html';
+        }
+
+        // Load user profile
+        async function loadProfile() {
+            try {
+                const response = await fetch('http://localhost:3030/profile', {
+                    headers: {
+                        'Authorization': token
+                    }
+                });
+
+                const data = await response.json();
+
+                if (data.success) {
+                    document.getElementById('username').textContent = data.user.username;
+                    document.getElementById('email').textContent = data.user.email;
+                    document.getElementById('memberSince').textContent = new Date(data.user.created_at).toLocaleDateString();
+                    document.getElementById('favoriteCount').textContent = data.user.favorite_books.length;
+
+                    loadFavorites();
+                } else {
+                    alert('Error loading profile');
+                    window.location.href = 'login.html';
+                }
+            } catch (error) {
+                alert('Connection error');
+                window.location.href = 'login.html';
+            }
+        }
+
+        // Load user favorites
+        async function loadFavorites() {
+            try {
+                const response = await fetch('http://localhost:3030/favorites', {
+                    headers: {
+                        'Authorization': token
+                    }
+                });
+
+                const data = await response.json();
+
+                if (data.success) {
+                    const favoritesGrid = document.getElementById('favoritesGrid');
+
+                    if (data.favorites.length === 0) {
+                        favoritesGrid.innerHTML = '<p class="no-favorites">No favorite books yet. Start exploring and add some books to your favorites!</p>';
+                        return;
+                    }
+
+                    // Fetch book details for each favorite with enhanced data
+                    const bookPromises = data.favorites.map(async (bookKey) => {
+                        try {
+                            // Extract book ID from key
+                            const bookId = bookKey.split('/').pop();
+
+                            // Try to get enhanced book data from our backend first
+                            try {
+                                const enhancedResponse = await fetch(`http://localhost:3030/book/${bookId}`);
+                                const enhancedData = await enhancedResponse.json();
+
+                                if (enhancedData.success) {
+                                    return {
+                                        title: enhancedData.book.title,
+                                        author: enhancedData.book.author,
+                                        key: bookKey,
+                                        cover_i: enhancedData.book.coverUrl ? enhancedData.book.coverUrl.replace('https://covers.openlibrary.org/b/id/', '').replace('-L.jpg', '') : null,
+                                        hasDirectAccess: enhancedData.book.readUrl && enhancedData.book.readUrl.includes('gutenberg.org'),
+                                        readUrl: enhancedData.book.readUrl
+                                    };
+                                }
+                            } catch (enhancedError) {
+                                console.log('Enhanced data not available, using basic data');
+                            }
+
+                            // Fallback to basic Open Library data
+                            const bookResponse = await fetch(`https://openlibrary.org${bookKey}.json`);
+                            const bookData = await bookResponse.json();
+
+                            return {
+                                title: bookData.title || 'Unknown Title',
+                                author: bookData.authors ? bookData.authors.map(a => a.name || 'Unknown').join(', ') : 'Unknown Author',
+                                key: bookKey,
+                                cover_i: bookData.covers ? bookData.covers[0] : null,
+                                hasDirectAccess: false,
+                                readUrl: `https://openlibrary.org${bookKey}`
+                            };
+                        } catch (error) {
+                            return {
+                                title: 'Unknown Title',
+                                author: 'Unknown Author',
+                                key: bookKey,
+                                cover_i: null,
+                                hasDirectAccess: false,
+                                readUrl: `https://openlibrary.org${bookKey}`
+                            };
+                        }
+                    });
+
+                    const books = await Promise.all(bookPromises);
+                    renderFavoriteBooks(books);
+                }
+            } catch (error) {
+                document.getElementById('favoritesGrid').innerHTML = '<p class="error">Error loading favorites</p>';
+            }
+        }
+
+        function renderFavoriteBooks(books) {
+            const favoritesGrid = document.getElementById('favoritesGrid');
+
+            favoritesGrid.innerHTML = books.map(book => {
+                const coverUrl = book.cover_i ? `https://covers.openlibrary.org/b/id/${book.cover_i}-M.jpg` : '';
+                const coverContent = coverUrl ? `<img src="${coverUrl}" alt="Cover of ${book.title}" class="book-cover-img">` : `<div class="book-cover">${book.title.charAt(0).toUpperCase()}</div>`;
+
+                return `
+                    <div class="book-card">
+                        ${coverContent}
+                        <div class="book-title">${book.title}</div>
+                        <div class="book-author">${book.author}</div>
+                        <div class="book-actions">
+                            <button class="book-btn read-btn" onclick="readBook('${book.key}')" title="Read Book">
+                                <i class="fas fa-book-open"></i>
+                            </button>
+                            <button class="book-btn remove-fav-btn" onclick="removeFavorite('${book.key}')" title="Remove from Favorites">
+                                <i class="fas fa-heart-broken"></i>
+                            </button>
+                        </div>
+                    </div>
+                `;
+            }).join('');
+        }
+
+        async function readBook(bookKey) {
+            try {
+                // Extract book ID from key (e.g., "/works/OL123456W" -> "OL123456W")
+                const bookId = bookKey.split('/').pop();
+
+                // Fetch book details from our backend
+                const response = await fetch(`http://localhost:3030/book/${bookId}`);
+                const data = await response.json();
+
+                if (data.success) {
+                    // Open book in our reading interface
+                    showBookReader(data.book);
+                } else {
+                    // Fallback to Open Library
+                    const readUrl = `https://openlibrary.org${bookKey}`;
+                    window.open(readUrl, '_blank');
+                }
+            } catch (error) {
+                console.error('Error fetching book details:', error);
+                // Fallback to Open Library
+                const readUrl = `https://openlibrary.org${bookKey}`;
+                window.open(readUrl, '_blank');
+            }
+        }
+
+        // Book Reader Modal for Profile Page
+        function showBookReader(book) {
+            // Check if this is a direct access book (from Project Gutenberg, Archive.org, etc.)
+            const isDirectAccess = book.readUrl && (
+                book.readUrl.includes('gutenberg.org') ||
+                book.readUrl.includes('archive.org') ||
+                book.readUrl.includes('openlibrary.org')
+            );
+
+            // Create modal overlay
+            const modalOverlay = document.createElement('div');
+            modalOverlay.className = 'book-modal-overlay';
+            modalOverlay.innerHTML = `
+                <div class="book-modal">
+                    <div class="book-modal-header">
+                        <h2>${book.title}</h2>
+                        <p>by ${book.author}</p>
+                        <button class="book-modal-close" onclick="closeBookReader()">&times;</button>
+                    </div>
+                    <div class="book-modal-content">
+                        ${book.description ? `<div class="book-description">${book.description}</div>` : ''}
+                        <div class="book-read-options">
+                            ${isDirectAccess ? `
+                                <p><strong>📖 This book is available for direct reading!</strong></p>
+                                <a href="${book.readUrl}" target="_blank" class="read-external-btn direct-access">
+                                    <i class="fas fa-book-open"></i> Read Full Book Online
+                                </a>
+                                <p class="book-note">This book is available for free reading from a public domain source.</p>
+                            ` : `
+                                <p><strong>Read this book:</strong></p>
+                                <a href="${book.readUrl}" target="_blank" class="read-external-btn">
+                                    <i class="fas fa-external-link-alt"></i> View on Open Library
+                                </a>
+                                <p class="book-note">This will open the book information page. Full text availability may vary.</p>
+                            `}
+                        </div>
+                    </div>
+                </div>
+            `;
+
+            // Add modal styles
+            const modalStyle = document.createElement('style');
+            modalStyle.textContent = `
+                .book-modal-overlay {
+                    position: fixed;
+                    top: 0;
+                    left: 0;
+                    right: 0;
+                    bottom: 0;
+                    background: rgba(0, 0, 0, 0.8);
+                    display: flex;
+                    align-items: center;
+                    justify-content: center;
+                    z-index: 10000;
+                    padding: 2rem;
+                }
+
+                .book-modal {
+                    background: white;
+                    border-radius: 12px;
+                    max-width: 600px;
+                    max-height: 80vh;
+                    width: 100%;
+                    overflow-y: auto;
+                    box-shadow: 0 20px 40px rgba(0, 0, 0, 0.3);
+                }
+
+                .book-modal-header {
+                    padding: 2rem;
+                    border-bottom: 1px solid #e5e7eb;
+                    position: relative;
+                }
+
+                .book-modal-header h2 {
+                    margin: 0 0 0.5rem 0;
+                    font-size: 1.5rem;
+                    font-weight: 700;
+                    color: var(--dark-color);
+                }
+
+                .book-modal-header p {
+                    margin: 0;
+                    color: #6b7280;
+                    font-size: 1rem;
+                }
+
+                .book-modal-close {
+                    position: absolute;
+                    top: 1rem;
+                    right: 1rem;
+                    background: none;
+                    border: none;
+                    font-size: 2rem;
+                    cursor: pointer;
+                    color: #6b7280;
+                    width: 40px;
+                    height: 40px;
+                    display: flex;
+                    align-items: center;
+                    justify-content: center;
+                    border-radius: 50%;
+                    transition: var(--transition);
+                }
+
+                .book-modal-close:hover {
+                    background: #f3f4f6;
+                    color: var(--dark-color);
+                }
+
+                .book-modal-content {
+                    padding: 2rem;
+                }
+
+                .book-description {
+                    margin-bottom: 2rem;
+                    line-height: 1.6;
+                    color: var(--text-color);
+                }
+
+                .book-read-options {
+                    text-align: center;
+                }
+
+                .read-external-btn {
+                    display: inline-block;
+                    background: var(--primary-color);
+                    color: white;
+                    padding: 1rem 2rem;
+                    border-radius: var(--border-radius);
+                    text-decoration: none;
+                    font-weight: 600;
+                    transition: var(--transition);
+                    margin: 1rem 0;
+                }
+
+                .read-external-btn:hover {
+                    background: #1d4ed8;
+                    transform: translateY(-2px);
+                    box-shadow: 0 4px 15px rgba(37, 99, 235, 0.3);
+                }
+
+                .book-note {
+                    font-size: 0.9rem;
+                    color: #6b7280;
+                    font-style: italic;
+                    margin-top: 1rem;
+                }
+
+                @media (max-width: 768px) {
+                    .book-modal-overlay {
+                        padding: 1rem;
+                    }
+
+                    .book-modal {
+                        max-height: 90vh;
+                    }
+
+                    .book-modal-header,
+                    .book-modal-content {
+                        padding: 1.5rem;
+                    }
+                }
+            `;
+
+            document.head.appendChild(modalStyle);
+            document.body.appendChild(modalOverlay);
+
+            // Close modal when clicking outside
+            modalOverlay.addEventListener('click', (e) => {
+                if (e.target === modalOverlay) {
+                    closeBookReader();
+                }
+            });
+
+            // Close modal on escape key
+            document.addEventListener('keydown', function(e) {
+                if (e.key === 'Escape') {
+                    closeBookReader();
+                }
+            });
+        }
+
+        function closeBookReader() {
+            const modal = document.querySelector('.book-modal-overlay');
+            if (modal) {
+                modal.remove();
+            }
+            // Remove modal styles
+            const modalStyles = document.querySelectorAll('style');
+            modalStyles.forEach(style => {
+                if (style.textContent.includes('book-modal')) {
+                    style.remove();
+                }
+            });
+        }
+
+        async function removeFavorite(bookKey) {
+            if (!confirm('Remove this book from your favorites?')) return;
+
+            try {
+                const response = await fetch('http://localhost:3030/favorites', {
+                    method: 'DELETE',
+                    headers: {
+                        'Content-Type': 'application/json',
+                        'Authorization': token
+                    },
+                    body: JSON.stringify(bookKey)
+                });
+
+                const data = await response.json();
+
+                if (data.success) {
+                    alert('Book removed from favorites');
+                    loadProfile(); // Reload profile to update counts
+                } else {
+                    alert('Error removing book from favorites');
+                }
+            } catch (error) {
+                alert('Connection error');
+            }
+        }
+
+        // Logout functionality
+        document.getElementById('logoutBtn').addEventListener('click', () => {
+            if (confirm('Are you sure you want to logout?')) {
+                fetch('http://localhost:3030/logout', {
+                    method: 'POST'
+                });
+
+                localStorage.removeItem('token');
+                localStorage.removeItem('user');
+                window.location.href = 'index.html';
+            }
+        });
+
+        // Navigation - Update buttons for current page
+        function updateProfileButtons() {
+            const token = localStorage.getItem('token');
+            const user = JSON.parse(localStorage.getItem('user') || 'null');
+
+            if (token && user) {
+                // Update account button text to show username
+                document.getElementById('accountBtn').innerHTML = `${user.username} <i class="fas fa-user"></i>`;
+
+                // Make sure buttons work on profile page
+                document.getElementById('favoritesBtn').onclick = function(e) {
+                    e.preventDefault();
+                    window.location.href = 'profile.html';
+                };
+
+                document.getElementById('accountBtn').onclick = function(e) {
+                    e.preventDefault();
+                    window.location.href = 'profile.html';
+                };
+            }
+        }
+
+        updateProfileButtons();
+
+        // Initialize
+        loadProfile();
+    </script>
+</body>
+</html>
